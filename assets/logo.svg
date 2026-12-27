@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bronze" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#d89258"/>
+      <stop offset="100%" stop-color="#8c4a20"/>
+    </linearGradient>
+    <linearGradient id="stone" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#f6f2ea"/>
+      <stop offset="100%" stop-color="#dcd5c7"/>
+    </linearGradient>
+  </defs>
+  <!-- 10% safe margin inside 128x128 rounded architectural tile -->
+  <rect x="13" y="13" width="102" height="102" rx="22" fill="#181b20"/>
+  <!-- Sculpted charcoal theater monolith -->
+  <path d="M27 38 H56 V88 H27 Z" fill="#292e36"/>
+  <!-- Signature warm brushed-bronze diagonal gallery cut -->
+  <path d="M31 46 L56 64 V75 L31 66 Z" fill="url(#bronze)"/>
+  <!-- Sweeping white sculptural curved pavilion roof -->
+  <path d="M52 62 C70 55 88 61 102 80 L102 86 C86 72 68 68 52 72 Z" fill="url(#stone)"/>
+  <!-- Crisp lower cantilevered ribbon -->
+  <path d="M31 68 L52 76 L100 84 L100 88 L52 81 L31 72 Z" fill="#eae4d8"/>
+  <!-- Subtle oculus skylight dot -->
+  <ellipse cx="72" cy="63" rx="4.2" ry="1.8" fill="#181b20" stroke="#c8814a" stroke-width="1"/>
+</svg>

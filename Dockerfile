@@ -6,6 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY pyproject.toml LICENSE README.md mcp_server.py ./
+COPY ui ./ui
 RUN pip install --no-cache-dir --no-deps . \
     && useradd --create-home --uid 10001 appuser
 
@@ -13,4 +14,4 @@ USER 10001:10001
 
 HEALTHCHECK --interval=60s --timeout=5s --retries=3 CMD python3 -c "import mcp_server" || exit 1
 
-ENTRYPOINT ["archrefine-blender-mcp"]
+ENTRYPOINT ["python3", "/app/mcp_server.py"]

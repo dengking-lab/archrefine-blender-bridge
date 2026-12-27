@@ -1,13 +1,13 @@
-# ArchRefine Blender MCP Server & Local Bridge (Open-Source GPL-3.0)
+# ArchRefine Blender MCP Server & Interactive 3D App (Open-Source GPL-3.0)
 
 [![CI](https://github.com/dengking-lab/archrefine-blender-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/dengking-lab/archrefine-blender-bridge/actions/workflows/ci.yml)
 [![Blender 4.2+ / 5.x](https://img.shields.io/badge/Blender-4.2%2B%20%7C%205.x-orange.svg)](https://www.blender.org)
-[![MCP stdio Server](https://img.shields.io/badge/MCP-stdio%20JSON--RPC%202.0-8b5cf6.svg)](https://modelcontextprotocol.io)
+[![MCP stdio + MCP App UI](https://img.shields.io/badge/MCP-stdio%20%2B%20Interactive%203D%20App-8b5cf6.svg)](https://modelcontextprotocol.io)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Live 3D Demos](https://img.shields.io/badge/Live%203D%20Demos-archrefine.com-0071e3.svg)](https://archrefine.com/?ref=github)
 [![Free GLB Inspector](https://img.shields.io/badge/Free%20Tool-GLB%20PBR%20Inspector-30d158.svg)](https://archrefine.com/tools/glb-inspector/?ref=github)
 
-**A zero-dependency open-source Model Context Protocol (MCP) `stdio` server + localhost TCP Blender add-on (`127.0.0.1:9876`) connecting Blender 4.2+ / 5.x to Claude Desktop, Claude Code, Cursor, Antigravity, and any MCP client—while keeping GPL process boundaries 100% clean.**
+**A zero-dependency open-source Model Context Protocol (MCP) `stdio` server + interactive MCP App 3D Viewer (`ui://archrefine/studio.html`) + checkpoint/rollback safety layer + localhost TCP Blender add-on (`127.0.0.1:9876`) for Blender 4.2+ / 5.x, Antigravity, Claude Desktop, Claude Code, and Cursor.**
 
 <p align="center">
   <a href="https://archrefine.com/?ref=github">
@@ -24,21 +24,25 @@
 
 ---
 
+## What's New in v1.2.0
+
+- **Interactive MCP App 3D Studio (`ui://archrefine/studio.html`)**: Built on `@modelcontextprotocol/ext-apps` + Three.js. In Antigravity (and SEP-1865 MCP App hosts), calling `blender_glb_audit` renders a **360° draggable WebGL 3D card + PBR Health Score inline in chat**, and `open_3d_studio` opens as a **Side Pane / Sidebar app** with Dark/Light/Blue Hour studio lighting, Clay toggle, HD PNG snapshot, and 1-click Rollback.
+- **Pure-Python GLB PBR Health Auditor (`blender_glb_audit`)**: Audits any `.glb` in <5 ms with zero external dependencies—flagging white-fallback Cycles materials, missing `TEXCOORD_0`/normals, missing Draco compression, and bloated WebGL payloads.
+- **Safe Checkpoint & Rollback (`blender_checkpoint` / `blender_rollback`)**: Saves labeled, compressed `.blend` checkpoints before risky AI edits so you can roll back in 1 click.
+
+---
+
 ## Architecture (Clean Process Isolation)
 
 ```text
-MCP Client (Claude Desktop / Claude Code / Cursor / Antigravity)
-        │  MCP stdio (JSON-RPC 2.0)
+MCP Client (Antigravity / Claude Desktop / Claude Code / Cursor)
+        │  MCP stdio (JSON-RPC 2.0) + MCP App UI (ui://archrefine/studio.html)
         ▼
-  mcp_server.py (archrefine-blender-mcp · zero-dependency Python 3.9+)
-        │  Localhost TCP JSON (127.0.0.1:9876, no auth needed)
+  mcp_server.py (archrefine-blender-mcp v1.2.0 · zero-dependency Python 3.9+)
+        │  Localhost TCP JSON (127.0.0.1:9876, configurable port, no auth needed)
         ▼
   blender_bridge_addon/ (Blender 4.2+/5.x Extension · main-thread bpy.app.timers)
 ```
-
-- **Zero external dependencies**: Uses Python's standard library only (`socket`, `json`, `sys`).
-- **Thread-safe Blender UI execution**: Every command is queued onto Blender's main UI thread via `bpy.app.timers`, preventing background-thread `bpy.ops` crashes.
-- **No API keys or cloud auth**: 100% local on your machine.
 
 ---
 
@@ -72,7 +76,7 @@ MCP Client (Claude Desktop / Claude Code / Cursor / Antigravity)
 git clone https://github.com/dengking-lab/archrefine-blender-bridge.git
 ```
 
-Add to **Claude Desktop** (`claude_desktop_config.json`), **Cursor** (`.cursor/mcp.json`), or **Antigravity**:
+Add to **Antigravity**, **Claude Desktop** (`claude_desktop_config.json`), or **Cursor** (`.cursor/mcp.json`):
 ```json
 {
   "mcpServers": {
@@ -89,27 +93,33 @@ Or add directly in **Claude Code**:
 claude mcp add archrefine-blender -- python3 /absolute/path/to/archrefine-blender-bridge/mcp_server.py
 ```
 
-#### Optional Environment Variables
-| Variable | Default | Description |
+#### Coexisting With Another Blender MCP Bridge
+Already running another Blender MCP on port `9876`? Set `BLENDER_BRIDGE_PORT` in `env` (e.g. `"9877"`), or use `blender_glb_audit` and `open_3d_studio` completely standalone without Blender open.
+
+| Environment Variable | Default | Description |
 | :--- | :--- | :--- |
 | `BLENDER_BRIDGE_HOST` | `127.0.0.1` | Host where the Blender bridge add-on is listening |
 | `BLENDER_BRIDGE_PORT` | `9876` | TCP port for the Blender bridge add-on |
-| `BLENDER_BRIDGE_TIMEOUT` | `10.0` | Socket timeout in seconds |
+| `ARCHREFINE_CHECKPOINT_DIR` | `~/.archrefine_checkpoints` | Directory where compressed checkpoint snapshots are stored |
 
 ---
 
-## Exposed MCP Tools (6 Tools)
+## Exposed MCP Tools (10 Model Tools + Interactive 3D MCP App)
 
-| MCP Tool | Arguments | Description |
-| :--- | :--- | :--- |
-| `blender_ping` | *(none)* | Checks live Blender connection, Blender version, active filepath, and object/material/packed-texture counts. |
-| `blender_scene_summary` | *(none)* | Returns active render engine, collection hierarchy with counts, camera list, and active scene camera. |
-| `blender_set_shading` | `shading`: `"WIREFRAME" \| "SOLID" \| "MATERIAL" \| "RENDERED"` | Switches shading mode across all open 3D Viewports. |
-| `blender_set_camera` | `camera`: `string` | Sets a named camera active and switches 3D Viewports into camera view. |
-| `blender_save_snapshot` | `filepath`: `string` | Saves a compressed non-destructive `.blend` working copy without modifying your open path. |
-| `blender_reload_file` | `filepath`: `string` | Hot-reloads a refined `.blend` file into the active Blender viewport. |
+| MCP Tool | Interactive UI | Description |
+| :--- | :---: | :--- |
+| `open_3d_studio` | Side Pane & Sidebar App | Opens the interactive 3D GLB Viewer, PBR Auditor, and Blender Checkpoint console (`{}` works out of the box). |
+| `blender_glb_audit` | Inline 3D Card | Audits any `.glb` for Cycles ↔ WebGL PBR health (<5 ms, zero deps) and renders a 360° preview card inline. |
+| `blender_checkpoint` | — | Saves a labeled, compressed `.blend` checkpoint snapshot before risky geometry/material edits. |
+| `blender_rollback` | — | Lists or restores any saved checkpoint (or latest) back into the live Blender viewport. |
+| `blender_ping` | — | Checks live Blender connection, version, active filepath, and object/material/packed-texture counts. |
+| `blender_scene_summary` | — | Returns active render engine, collection hierarchy with counts, camera list, and active camera. |
+| `blender_set_shading` | — | Switches shading mode (`WIREFRAME`, `SOLID`, `MATERIAL`, `RENDERED`) across all 3D Viewports. |
+| `blender_set_camera` | — | Sets a named camera active and switches 3D Viewports into camera perspective. |
+| `blender_save_snapshot` | — | Saves a compressed non-destructive `.blend` working copy to a specific filepath. |
+| `blender_reload_file` | — | Hot-reloads a refined `.blend` file into the active Blender viewport on the main UI thread. |
 
-Run the included end-to-end MCP protocol test suite anytime:
+Run the end-to-end MCP + MCP App + Checkpoint + GLB Audit test suite anytime:
 ```bash
 python3 tests/test_mcp_protocol.py
 ```
@@ -118,9 +128,9 @@ python3 tests/test_mcp_protocol.py
 
 ## Free Blender & WebGL Creator Utilities (Zero Sign-Up)
 
-- **[Online GLB Viewer & PBR Health Inspector](https://archrefine.com/tools/glb-inspector/?ref=github)** — 100% local in your browser (zero uploads). Audit polygon counts, detect untextured white-fallback meshes, toggle clay mode, and snap studio PNGs.
-- **[Blender → Three.js Camera & FOV Converter](https://archrefine.com/tools/camera-converter/?ref=github)** — Convert Blender `+Z up` coordinates & mm focal lengths to exact Three.js `+Y up` `PerspectiveCamera` presets.
-- **[Free Packed `.blend` Sample (`KŌRO 01` Alabaster Lamp, 1.2 MB)](https://archrefine.com/free-sample/?ref=github)** — Inspect 6 packed 1024px PBR textures with 1:1 Cycles ↔ WebGL parity inside Blender.
+- **[Online GLB Viewer & PBR Health Inspector](https://archrefine.com/tools/glb-inspector/?ref=github)** — 100% local in your browser (zero uploads).
+- **[Blender → Three.js Camera & FOV Converter](https://archrefine.com/tools/camera-converter/?ref=github)** — Convert Blender `+Z up` coordinates & mm focal lengths to exact Three.js `+Y up` presets.
+- **[Free Packed `.blend` Sample (`KŌRO 01` Alabaster Lamp, 1.2 MB)](https://archrefine.com/free-sample/?ref=github)** — 6 packed 1024px PBR textures with 1:1 Cycles ↔ WebGL parity.
 
 ---
 

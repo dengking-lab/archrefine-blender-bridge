@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "archrefine-blender-mcp"
-version = "1.1.0"
-description = "Zero-dependency open-source GPL-3.0 MCP stdio server and localhost TCP bridge add-on for Blender 4.2+ / 5.x"
+version = "1.2.0"
+description = "Zero-dependency open-source GPL-3.0 MCP stdio server, Antigravity MCP App 3D GLB/PBR Inspector UI, checkpoint/rollback safety layer, and localhost TCP bridge add-on for Blender 4.2+ / 5.x"
 readme = "README.md"
 license = { text = "GPL-3.0-or-later" }
 requires-python = ">=3.9"
 authors = [{ name = "ArchRefine Studio", email = "noreply@archrefine.com" }]
-keywords = ["blender", "mcp", "model-context-protocol", "3d", "webgl", "ai-agent"]
+keywords = ["blender", "mcp", "mcp-app", "model-context-protocol", "3d", "webgl", "glb", "ai-agent"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
@@ -30,3 +30,7 @@ archrefine-blender-mcp = "mcp_server:main"
 
 [tool.setuptools]
 py-modules = ["mcp_server"]
+include-package-data = true
+
+[tool.setuptools.data-files]
+"share/archrefine-blender-mcp/ui" = ["ui/studio.html"]

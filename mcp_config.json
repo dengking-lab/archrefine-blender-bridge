@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "studio": {
+      "command": "python3",
+      "args": ["${PLUGIN_ROOT}/mcp_server.py"],
+      "env": {
+        "ARCHREFINE_CHECKPOINT_DIR": "${PLUGIN_DATA}/checkpoints",
+        "ARCHREFINE_APP_HTML": "${PLUGIN_ROOT}/ui/studio.html"
+      }
+    }
+  }
+}
