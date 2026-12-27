@@ -1,5 +1,6 @@
 # ArchRefine Blender MCP Server & Local Bridge (Open-Source GPL-3.0)
 
+[![CI](https://github.com/dengking-lab/archrefine-blender-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/dengking-lab/archrefine-blender-bridge/actions/workflows/ci.yml)
 [![Blender 4.2+ / 5.x](https://img.shields.io/badge/Blender-4.2%2B%20%7C%205.x-orange.svg)](https://www.blender.org)
 [![MCP stdio Server](https://img.shields.io/badge/MCP-stdio%20JSON--RPC%202.0-8b5cf6.svg)](https://modelcontextprotocol.io)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)

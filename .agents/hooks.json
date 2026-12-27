@@ -1,0 +1,25 @@
+{
+  "dengking-push-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -c 'import json,sys; d=json.load(sys.stdin); cmd=d.get(\"toolCall\",{}).get(\"args\",{}).get(\"CommandLine\",\"\"); print(json.dumps({\"decision\":\"force_ask\",\"reason\":\"dengking-lab policy: confirm before git push\"} if \"git push\" in cmd else {\"decision\":\"allow\"}))'",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "archrefine-protocol-stop-gate": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 -c 'import json,os,subprocess,sys; d=json.load(sys.stdin); cwd=d.get(\"cwd\",\".\"); test_script=os.path.join(cwd,\"tests\",\"test_mcp_protocol.py\"); print(json.dumps({\"decision\":\"allow\"})) if (d.get(\"continuationActive\") or not os.path.isfile(test_script)) else (print(json.dumps({\"decision\":\"allow\"})) if subprocess.run([\"python3\",test_script],cwd=cwd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0 else print(json.dumps({\"decision\":\"continue\",\"reason\":\"MCP protocol tests failed. Fix tests/test_mcp_protocol.py before stopping.\"})))'",
+        "timeout": 25
+      }
+    ]
+  }
+}

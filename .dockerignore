@@ -1,0 +1,11 @@
+.git
+.github
+.agents
+tests
+examples
+skills
+demo.gif
+__pycache__
+*.py[cod]
+*.egg-info
+.venv
