@@ -6,6 +6,8 @@
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Live 3D Demos](https://img.shields.io/badge/Live%203D%20Demos-archrefine.com-0071e3.svg)](https://archrefine.com/?ref=github)
 [![Free GLB Inspector](https://img.shields.io/badge/Free%20Tool-GLB%20PBR%20Inspector-30d158.svg)](https://archrefine.com/tools/glb-inspector/?ref=github)
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-dengking-lab-archrefine-blender-bridge-cb30971c/badge.svg)](https://www.tensorblock.co/mcp/servers/github-dengking-lab-archrefine-blender-bridge-cb30971c)
+
 
 **A zero-dependency open-source Model Context Protocol (MCP) `stdio` server + interactive MCP App 3D Viewer (`ui://archrefine/studio.html`) + checkpoint/rollback safety layer + localhost TCP Blender add-on (`127.0.0.1:9876`) for Blender 4.2+ / 5.x, Antigravity, Claude Desktop, Claude Code, and Cursor.**
 
