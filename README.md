@@ -6,6 +6,7 @@
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Live 3D Demos](https://img.shields.io/badge/Live%203D%20Demos-archrefine.com-0071e3.svg)](https://archrefine.com/?ref=github)
 [![Free GLB Inspector](https://img.shields.io/badge/Free%20Tool-GLB%20PBR%20Inspector-30d158.svg)](https://archrefine.com/tools/glb-inspector/?ref=github)
+[![Glama MCP Server](https://glama.ai/mcp/servers/dengking-lab/archrefine-blender-bridge/badge)](https://glama.ai/mcp/servers/dengking-lab/archrefine-blender-bridge)
 
 **A zero-dependency open-source Model Context Protocol (MCP) `stdio` server + interactive MCP App 3D Viewer (`ui://archrefine/studio.html`) + checkpoint/rollback safety layer + localhost TCP Blender add-on (`127.0.0.1:9876`) for Blender 4.2+ / 5.x, Antigravity, Claude Desktop, Claude Code, and Cursor.**
 
@@ -29,6 +30,19 @@
 - **Interactive MCP App 3D Studio (`ui://archrefine/studio.html`)**: Built on `@modelcontextprotocol/ext-apps` + Three.js. In Antigravity (and SEP-1865 MCP App hosts), calling `blender_glb_audit` renders a **360° draggable WebGL 3D card + PBR Health Score inline in chat**, and `open_3d_studio` opens as a **Side Pane / Sidebar app** with Dark/Light/Blue Hour studio lighting, Clay toggle, HD PNG snapshot, and 1-click Rollback.
 - **Pure-Python GLB PBR Health Auditor (`blender_glb_audit`)**: Audits any `.glb` in <5 ms with zero external dependencies—flagging white-fallback Cycles materials, missing `TEXCOORD_0`/normals, missing Draco compression, and bloated WebGL payloads.
 - **Safe Checkpoint & Rollback (`blender_checkpoint` / `blender_rollback`)**: Saves labeled, compressed `.blend` checkpoints before risky AI edits so you can roll back in 1 click.
+
+---
+
+## Glama MCP Server Listing
+
+Explore **[ArchRefine Blender MCP on Glama](https://glama.ai/mcp/servers/dengking-lab/archrefine-blender-bridge)** before installing locally:
+
+<a href="https://glama.ai/mcp/servers/dengking-lab/archrefine-blender-bridge">
+  <img width="380" height="200" src="https://glama.ai/mcp/servers/dengking-lab/archrefine-blender-bridge/badge" alt="ArchRefine Blender MCP Server on Glama" />
+</a>
+
+- Browse all exposed MCP tools, schemas, and security/quality inspection scores
+- Test the MCP server online using [MCP Inspector](https://glama.ai/mcp/inspector)
 
 ---
 
