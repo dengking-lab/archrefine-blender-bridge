@@ -565,8 +565,8 @@ RESOURCES: List[Dict[str, Any]] = [
             "ui": {
                 "prefersBorder": False,
                 "csp": {
-                    "resourceDomains": ["https://cdn.jsdelivr.net"],
-                    "connectDomains": ["https://cdn.jsdelivr.net"],
+                    "resourceDomains": ["https://cdn.jsdelivr.net", "https://archrefine.com"],
+                    "connectDomains": ["https://cdn.jsdelivr.net", "https://archrefine.com"],
                 },
             }
         },
