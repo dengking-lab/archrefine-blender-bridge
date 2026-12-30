@@ -20,16 +20,17 @@
   <a href="https://archrefine.com/?ref=github"><strong>Live 5-Vertical 3D WebGL Showcase</strong></a> &nbsp;·&nbsp;
   <a href="https://archrefine.com/tools/glb-inspector/?ref=github"><strong>Free GLB PBR Inspector</strong></a> &nbsp;·&nbsp;
   <a href="https://archrefine.com/free-sample/?ref=github"><strong>Free Packed .blend Sample</strong></a> &nbsp;·&nbsp;
-  <a href="https://l.creem.io/github"><strong>ArchRefine Pro v1.1.0</strong></a>
+  <a href="https://l.creem.io/github"><strong>ArchRefine Pro v1.3.0</strong></a>
 </p>
 
 ---
 
-## What's New in v1.2.0
+## What's New in v1.3.0 (Hardened Bridge Add-on v1.1.0)
 
-- **Interactive MCP App 3D Studio (`ui://archrefine/studio.html`)**: Built on `@modelcontextprotocol/ext-apps` + Three.js. In Antigravity (and SEP-1865 MCP App hosts), calling `blender_glb_audit` renders a **360° draggable WebGL 3D card + PBR Health Score inline in chat**, and `open_3d_studio` opens as a **Side Pane / Sidebar app** with Dark/Light/Blue Hour studio lighting, Clay toggle, HD PNG snapshot, and 1-click Rollback.
-- **Pure-Python GLB PBR Health Auditor (`blender_glb_audit`)**: Audits any `.glb` in <5 ms with zero external dependencies—flagging white-fallback Cycles materials, missing `TEXCOORD_0`/normals, missing Draco compression, and bloated WebGL payloads.
-- **Safe Checkpoint & Rollback (`blender_checkpoint` / `blender_rollback`)**: Saves labeled, compressed `.blend` checkpoints before risky AI edits so you can roll back in 1 click.
+- **Local Token Authentication (`~/.archrefine/bridge_token`, `0600`)**: Blender Bridge v1.1.0 auto-generates a per-user 32-char hex token and verifies every localhost socket payload in constant time (`hmac.compare_digest`), closing the unauthenticated localhost-socket vulnerability common in generic Blender MCP add-ons. `mcp_server.py` reads the token automatically with zero manual setup (N-panel includes a masked status readout, regenerate button, and optional local-open toggle).
+- **Configurable Port in Blender UI & Env**: Edit the TCP port directly inside `View3D → N → ArchRefine` (or set `ARCHREFINE_BRIDGE_PORT` / `BLENDER_BRIDGE_PORT`) to coexist seamlessly with other Blender MCP add-ons without fighting over port `9876`.
+- **Native Bridge Checkpoint Actions**: Added `save_checkpoint`, `list_checkpoints`, and `rollback_checkpoint` directly inside the Blender Bridge add-on alongside `blender_checkpoint` / `blender_rollback` in MCP.
+- **Interactive MCP App 3D Studio (`ui://archrefine/studio.html`)**: Built on `@modelcontextprotocol/ext-apps` + Three.js. Calling `blender_glb_audit` renders a **360° draggable WebGL 3D card + PBR Health Score inline in chat**, and `open_3d_studio` opens as a **Side Pane / Sidebar app** with Dark/Light/Blue Hour lighting, Clay toggle, HD PNG snapshot, and 1-click Rollback.
 
 ---
 
@@ -52,20 +53,20 @@ Explore **[ArchRefine Blender MCP on Glama](https://glama.ai/mcp/servers/dengkin
 MCP Client (Antigravity / Claude Desktop / Claude Code / Cursor)
         │  MCP stdio (JSON-RPC 2.0) + MCP App UI (ui://archrefine/studio.html)
         ▼
-  mcp_server.py (archrefine-blender-mcp v1.2.0 · zero-dependency Python 3.9+)
-        │  Localhost TCP JSON (127.0.0.1:9876, configurable port, no auth needed)
+  mcp_server.py (archrefine-blender-mcp v1.3.0 · zero-dependency Python 3.9+)
+        │  Localhost TCP JSON (127.0.0.1:<port>, auto ~/.archrefine/bridge_token auth)
         ▼
-  blender_bridge_addon/ (Blender 4.2+/5.x Extension · main-thread bpy.app.timers)
+  blender_bridge_addon/ (Blender 4.2+/5.x Extension v1.1.0 · main-thread bpy.app.timers)
 ```
 
 ---
 
 ## Quick Start (2 Minutes)
 
-### Step 1 — Install the Blender Bridge Add-on (Blender 4.2+ / 5.x)
-1. Download **`archrefine_bridge-1.0.0.zip`** from [GitHub Releases](../../releases) or [archrefine.com](https://archrefine.com/downloads/archrefine_bridge-1.0.0.zip).
-2. In Blender: **`Edit → Preferences → Extensions → Install from Disk`** → select `archrefine_bridge-1.0.0.zip`.
-3. Open the 3D Viewport sidebar (**`N` key** → **`ArchRefine`** tab) and click **Start Live Bridge**.
+### Step 1 — Install the Blender Bridge Add-on v1.1.0 (Blender 4.2+ / 5.x)
+1. Download **`archrefine_bridge-1.1.0.zip`** from [GitHub Releases](../../releases) or [archrefine.com](https://archrefine.com/downloads/archrefine_bridge-1.1.0.zip).
+2. In Blender: **`Edit → Preferences → Extensions → Install from Disk`** → select `archrefine_bridge-1.1.0.zip`.
+3. Open the 3D Viewport sidebar (**`N` key** → **`ArchRefine`** tab), pick your preferred port if needed (default `9876`), and click **Start Live Bridge**. A local `0600` auth token is created automatically in `~/.archrefine/bridge_token`.
 
 ### Step 2 — Connect the MCP Server to Your AI Client
 
@@ -108,12 +109,13 @@ claude mcp add archrefine-blender -- python3 /absolute/path/to/archrefine-blende
 ```
 
 #### Coexisting With Another Blender MCP Bridge
-Already running another Blender MCP on port `9876`? Set `BLENDER_BRIDGE_PORT` in `env` (e.g. `"9877"`), or use `blender_glb_audit` and `open_3d_studio` completely standalone without Blender open.
+Already running another Blender MCP on port `9876`? Change the **Port** field directly in Blender's `N → ArchRefine` panel (e.g. `9877`) and set `ARCHREFINE_BRIDGE_PORT=9877` (or `BLENDER_BRIDGE_PORT=9877`) in `env`—or use `blender_glb_audit` and `open_3d_studio` completely standalone without Blender open.
 
 | Environment Variable | Default | Description |
 | :--- | :--- | :--- |
 | `BLENDER_BRIDGE_HOST` | `127.0.0.1` | Host where the Blender bridge add-on is listening |
-| `BLENDER_BRIDGE_PORT` | `9876` | TCP port for the Blender bridge add-on |
+| `ARCHREFINE_BRIDGE_PORT` / `BLENDER_BRIDGE_PORT` | `9876` | Configurable TCP port for the Blender bridge add-on |
+| `ARCHREFINE_BRIDGE_TOKEN` | *(auto-read)* | Optional explicit token override (defaults to `~/.archrefine/bridge_token`) |
 | `ARCHREFINE_CHECKPOINT_DIR` | `~/.archrefine_checkpoints` | Directory where compressed checkpoint snapshots are stored |
 
 ---
@@ -148,15 +150,17 @@ python3 tests/test_mcp_protocol.py
 
 ---
 
-## Optional Commercial Upgrade: ArchRefine Studio Pro v1.1.0
+## Optional Commercial Upgrade: ArchRefine Studio Pro v1.3.0
 
-Need deterministic commercial production pipelines on top of this free MCP server? **[ArchRefine Studio Pro v1.1.0](https://l.creem.io/github)** (USD 49 one-time perpetual license — GitHub visitors save **USD 10** with code `WELCOME10`) adds:
+Need deterministic Auto-GPU commercial production pipelines on top of this free MCP server? **[ArchRefine Studio Pro v1.3.0](https://l.creem.io/github)** (USD 49 one-time perpetual license — GitHub visitors save **USD 10** with code `WELCOME10`) adds:
 
+- **Auto-GPU Cycles Acceleration (5–15× Faster)** — Automatically activates Apple Silicon Metal, NVIDIA OptiX/CUDA, AMD HIP, or Intel oneAPI with seamless CPU fallback.
+- **2×2 Labeled Quad-View Diagnostic Sheets (`quad_view=True`)** — Pure NumPy + stdlib zero-Pillow 4-angle contact sheets that cut AI vision token usage ~75%.
+- **Transparent RGBA PNG + Radial-Feathered Shadow Catcher + CSV SKU Batch** — Render Amazon/Shopify cutouts with realistic soft ground contact shadows across `16:9`, `1:1`, `4:5`, and `9:16` directly from a CSV SKU table.
+- **360° Studio Turntable Video Engine (`render_turntable`)** — Seamless 360° orbit H.264 MP4 & VP9 Alpha WebM reels in `1:1`, `16:9`, `4:5`, and `9:16` with FOV-safe framing.
 - **1-Command CAD / `.glb` → White-Label Client 3D Deck HTML** — Branded under *your* studio name, zero watermark, Draco 3D orbit, before/after Cycles drag slider, and 1-click PNG snapshots.
-- **Multi-Colorway × Multi-Aspect E-Commerce Batch Photoshoot Factory** — Auto-render `16:9` Website, `1:1` Amazon/Shopify, `4:5` Instagram, and `9:16` Reels/TikTok frames with portrait-safe framing + interactive download lookbook.
-- **54 Calibrated Commercial PBR Presets** — Pure stdlib PNG + NumPy packed textures for 1:1 Cycles ↔ WebGL fidelity (zero Pillow setup).
-- **5 Flagship Packed `.blend` Commercial Showcases (6.8 MB)** — `AURA PRO` Headphones, `VELOUR N°5` Fluted Crystal Perfume, `CHRONOS 01` Watch, Waterfront Culture Pavilion (4,479 meshes), and `KŌRO 01` 48-Rib Spanish Alabaster Lamp.
-- **Cross-Platform Headless Runner + Offline CLI (`archrefine.py`)** — Works on macOS, Windows, and Linux.
+- **74 Calibrated PBR Presets + 13 Studio Rigs + Physical Droplets FX + 10 Flagship `.blend` Scenes (v2.1, 10.1 MB)** — Headphones, Perfume, Watch, Pavilion, Alabaster Lamp, Cold Brew Can, Bauhaus Chair, Colombian Emerald Ring, CNC Keyboard, and Italian Espresso Machine.
+- **Cross-Platform Headless Runner + Offline CLI (`archrefine.py`)** — Works on macOS, Windows, and Linux with zero Pillow/pip setup.
 
 ---
 

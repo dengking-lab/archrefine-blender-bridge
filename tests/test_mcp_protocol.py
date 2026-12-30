@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""End-to-end MCP stdio JSON-RPC 2.0 + MCP App (ui://) + Checkpoint/Rollback + GLB Audit test suite."""
+"""End-to-end MCP stdio JSON-RPC 2.0 + MCP App (ui://) + Bridge v1.1 Token Auth + Checkpoint/Rollback + GLB Audit test suite."""
 
 import base64
+import hmac
+import importlib.util
 import json
 import os
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -13,6 +16,7 @@ import threading
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVER_PY = os.path.join(REPO_ROOT, "mcp_server.py")
+BRIDGE_PY = os.path.join(REPO_ROOT, "blender_bridge_addon", "__init__.py")
 
 
 def make_minimal_glb(path: str) -> None:
@@ -33,7 +37,28 @@ def make_minimal_glb(path: str) -> None:
         f.write(raw_json)
 
 
-def start_mock_bridge():
+def test_bridge_addon_auth_helpers() -> None:
+    """Verify Bridge v1.1.0 local 0600 token generation and constant-time payload verification."""
+    spec = importlib.util.spec_from_file_location("archrefine_bridge_mod", BRIDGE_PY)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.BRIDGE_VERSION == "1.1.0"
+    with tempfile.TemporaryDirectory() as td:
+        tok_path = os.path.join(td, "bridge_token")
+        t1 = mod.ensure_auth_token(tok_path)
+        assert len(t1) == 32
+        if os.name == "posix":
+            assert stat.S_IMODE(os.stat(tok_path).st_mode) == 0o600
+        assert mod.ensure_auth_token(tok_path) == t1
+        assert not mod.verify_payload_auth({"action": "ping"}, t1, True)
+        assert not mod.verify_payload_auth({"action": "ping", "token": "badtoken"}, t1, True)
+        assert mod.verify_payload_auth({"action": "ping", "token": t1}, t1, True)
+        assert mod.verify_payload_auth({"action": "ping"}, t1, False)
+        t2 = mod.ensure_auth_token(tok_path, force_regenerate=True)
+        assert t2 != t1 and len(t2) == 32
+
+
+def start_mock_bridge(expected_token: str):
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("127.0.0.1", 0))
@@ -53,9 +78,15 @@ def start_mock_bridge():
                 break
             raw = conn.recv(65536).decode("utf-8").strip()
             cmd = json.loads(raw)
+            provided = str(cmd.get("token") or "")
+            if not hmac.compare_digest(provided, expected_token):
+                res = {"ok": False, "error": "Unauthorized: invalid or missing bridge token."}
+                conn.sendall((json.dumps(res) + "\n").encode("utf-8"))
+                conn.close()
+                continue
             action = cmd.get("action")
             if action == "ping":
-                res = {"ok": True, "bridge_version": "1.0.0", "blender_version": "5.3.0", "objects": 12}
+                res = {"ok": True, "bridge_version": "1.1.0", "auth_enabled": True, "blender_version": "5.3.1", "objects": 12}
             elif action == "scene_summary":
                 res = {"ok": True, "render_engine": "CYCLES", "cameras": ["Camera"], "active_camera": "Camera"}
             elif action == "set_shading":
@@ -89,12 +120,21 @@ def rpc(proc, payload):
 
 
 def main():
-    port, stop_flag, srv_thread, reloaded = start_mock_bridge()
+    test_bridge_addon_auth_helpers()
+    expected_token = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+    port, stop_flag, srv_thread, reloaded = start_mock_bridge(expected_token)
     with tempfile.TemporaryDirectory() as tmp:
         glb_path = os.path.join(tmp, "sample.glb")
         make_minimal_glb(glb_path)
+        tok_file = os.path.join(tmp, "bridge_token")
+        with open(tok_file, "w", encoding="utf-8") as f:
+            f.write(expected_token + "\n")
+
         env = os.environ.copy()
-        env["BLENDER_BRIDGE_PORT"] = str(port)
+        env.pop("ARCHREFINE_BRIDGE_TOKEN", None)
+        env.pop("BLENDER_BRIDGE_TOKEN", None)
+        env["ARCHREFINE_BRIDGE_PORT"] = str(port)
+        env["ARCHREFINE_BRIDGE_TOKEN_FILE"] = tok_file
         env["ARCHREFINE_CHECKPOINT_DIR"] = os.path.join(tmp, "checkpoints")
 
         proc = subprocess.Popen(
@@ -113,7 +153,7 @@ def main():
                 "method": "initialize",
                 "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "test", "version": "1.0"}},
             })
-            assert r1["result"]["serverInfo"]["version"] == "1.2.0"
+            assert r1["result"]["serverInfo"]["version"] == "1.3.0"
             assert "resources" in r1["result"]["capabilities"]
             rpc(proc, {"jsonrpc": "2.0", "method": "notifications/initialized"})
 
@@ -124,7 +164,7 @@ def main():
 
             r_read = rpc(proc, {"jsonrpc": "2.0", "id": 3, "method": "resources/read", "params": {"uri": "ui://archrefine/studio.html"}})
             html = r_read["result"]["contents"][0]["text"]
-            assert "ArchRefine 3D Studio" in html and len(html) > 50000, f"Unexpected UI HTML size: {len(html)}"
+            assert "ArchRefine 3D Studio" in html and "v1.3.0" in html and len(html) > 50000
 
             # 3. tools/list (verify MCP App _meta + Antigravity entrypoints + app-only visibility)
             r_tools = rpc(proc, {"jsonrpc": "2.0", "id": 4, "method": "tools/list"})
@@ -134,10 +174,11 @@ def main():
             assert tmap["blender_glb_audit"]["_meta"]["ui"]["resourceUri"] == "ui://archrefine/studio.html"
             assert tmap["app_load_glb"]["_meta"]["ui"]["visibility"] == ["app"]
 
-            # 4. open_3d_studio with empty {} (entrypoint contract!)
+            # 4. open_3d_studio with empty {} — verifies token-authenticated ping!
             r_open = rpc(proc, {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "open_3d_studio", "arguments": {}}})
             assert r_open["result"]["isError"] is False
             assert r_open["result"]["structuredContent"]["bridge"]["ok"] is True
+            assert r_open["result"]["structuredContent"]["bridge"]["bridge_version"] == "1.1.0"
 
             # 5. blender_glb_audit (flags white fallback + 0 textures)
             r_aud = rpc(proc, {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "blender_glb_audit", "arguments": {"filepath": glb_path}}})
@@ -149,7 +190,7 @@ def main():
             raw_bytes = base64.b64decode(r_b64["result"]["structuredContent"]["base64"])
             assert raw_bytes.startswith(b"glTF")
 
-            # 7. blender_checkpoint + blender_rollback
+            # 7. blender_checkpoint + blender_rollback (over token-secured mock bridge)
             r_cp = rpc(proc, {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "blender_checkpoint", "arguments": {"label": "before_bevel"}}})
             cp_id = r_cp["result"]["structuredContent"]["checkpoint"]["id"]
             assert os.path.isfile(r_cp["result"]["structuredContent"]["checkpoint"]["filepath"])
@@ -163,7 +204,7 @@ def main():
             r_off = rpc(proc, {"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "blender_scene_summary", "arguments": {}}})
             assert r_off["result"]["isError"] is True
 
-            print(f"ALL v1.2.0 MCP APP + AUDIT + CHECKPOINT TESTS PASSED (UI={len(html)//1024} KB, 12 tools verified)!")
+            print(f"ALL v1.3.0 MCP APP + BRIDGE v1.1 TOKEN AUTH + AUDIT + CHECKPOINT TESTS PASSED (UI={len(html)//1024} KB, 12 tools verified)!")
         finally:
             stop_flag.set()
             proc.terminate()

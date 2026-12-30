@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""ArchRefine Blender MCP Server v1.2.0 (Open-Source Community Edition).
+"""ArchRefine Blender MCP Server v1.3.0 (Open-Source Community Edition).
 
 Zero-dependency Python Model Context Protocol (MCP) stdio server with an
 Antigravity-native MCP App interactive 3D GLB Viewer & PBR Health Auditor UI
 (`ui://archrefine/studio.html`), safe Blender checkpoint/rollback snapshots,
-and a GPL-3.0 localhost TCP bridge add-on (default 127.0.0.1:9876).
+and a token-authenticated GPL-3.0 localhost TCP bridge add-on (v1.1.0,
+configurable port, default 127.0.0.1:9876).
 
 Environment variables:
-  BLENDER_BRIDGE_HOST     Localhost bridge host (default: 127.0.0.1)
-  BLENDER_BRIDGE_PORT     Localhost bridge TCP port (default: 9876)
-  BLENDER_BRIDGE_TIMEOUT  Socket timeout in seconds (default: 10.0)
+  BLENDER_BRIDGE_HOST        Localhost bridge host (default: 127.0.0.1)
+  ARCHREFINE_BRIDGE_PORT     Localhost bridge TCP port (fallback: BLENDER_BRIDGE_PORT, default: 9876)
+  ARCHREFINE_BRIDGE_TOKEN    Optional explicit auth token (otherwise auto-read from ~/.archrefine/bridge_token)
+  ARCHREFINE_BRIDGE_TOKEN_FILE Optional custom path to local bridge token file
+  BLENDER_BRIDGE_TIMEOUT     Socket timeout in seconds (default: 10.0)
   ARCHREFINE_CHECKPOINT_DIR  Directory for checkpoint snapshots (default: ~/.archrefine_checkpoints)
-  ARCHREFINE_APP_HTML     Optional override path to studio.html for live UI development
+  ARCHREFINE_APP_HTML        Optional override path to studio.html for live UI development
 """
 
 from __future__ import annotations
@@ -29,15 +32,37 @@ import uuid
 from typing import Any, Dict, List, Optional
 
 SERVER_NAME = "archrefine-blender-mcp"
-SERVER_VERSION = "1.2.0"
+SERVER_VERSION = "1.3.0"
 PROTOCOL_VERSION = "2024-11-05"
 APP_URI = "ui://archrefine/studio.html"
 APP_MIME = "text/html;profile=mcp-app"
 
 DEFAULT_HOST = os.environ.get("BLENDER_BRIDGE_HOST", "127.0.0.1")
-DEFAULT_PORT = int(os.environ.get("BLENDER_BRIDGE_PORT", "9876"))
+DEFAULT_PORT = int(os.environ.get("ARCHREFINE_BRIDGE_PORT") or os.environ.get("BLENDER_BRIDGE_PORT") or "9876")
 DEFAULT_TIMEOUT = float(os.environ.get("BLENDER_BRIDGE_TIMEOUT", "10.0"))
+DEFAULT_TOKEN_FILE = os.environ.get(
+    "ARCHREFINE_BRIDGE_TOKEN_FILE",
+    os.path.join(os.path.expanduser("~"), ".archrefine", "bridge_token"),
+)
 MAX_GLB_BYTES = 15 * 1024 * 1024  # 15 MiB ceiling for app-only base64 streaming
+
+
+def get_bridge_token(explicit_token: Optional[str] = None) -> str:
+    """Resolve local Bridge v1.1+ auth token from argument, env var, or ~/.archrefine/bridge_token."""
+    if explicit_token:
+        return str(explicit_token).strip()
+    env_tok = (os.environ.get("ARCHREFINE_BRIDGE_TOKEN") or os.environ.get("BLENDER_BRIDGE_TOKEN") or "").strip()
+    if env_tok:
+        return env_tok
+    if DEFAULT_TOKEN_FILE and os.path.isfile(DEFAULT_TOKEN_FILE):
+        try:
+            with open(DEFAULT_TOKEN_FILE, "r", encoding="utf-8") as f:
+                tok = f.read().strip()
+            if tok:
+                return tok
+        except Exception:
+            pass
+    return ""
 
 
 def _checkpoint_dir() -> str:
@@ -579,11 +604,16 @@ def query_blender_bridge(
     host: str = DEFAULT_HOST,
     port: int = DEFAULT_PORT,
     timeout: float = DEFAULT_TIMEOUT,
+    token: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Send a single newline-delimited JSON command to the Blender localhost TCP bridge."""
+    """Send a single newline-delimited JSON command (with local auth token) to the Blender localhost TCP bridge."""
+    wire = dict(payload or {})
+    tok = get_bridge_token(token or wire.get("token"))
+    if tok:
+        wire["token"] = tok
     with socket.create_connection((host, port), timeout=timeout) as sock:
         sock.settimeout(timeout)
-        sock.sendall((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
+        sock.sendall((json.dumps(wire, ensure_ascii=False) + "\n").encode("utf-8"))
         chunks: List[bytes] = []
         while True:
             data = sock.recv(65536)
@@ -795,7 +825,7 @@ def execute_tool(name: str, arguments: Optional[Dict[str, Any]]) -> Dict[str, An
     except OSError as exc:
         msg = (
             f"Could not connect to Blender Bridge at {DEFAULT_HOST}:{DEFAULT_PORT} ({exc}). "
-            "Open Blender 4.2+/5.x, install archrefine_bridge-1.0.0.zip, and click "
+            "Open Blender 4.2+/5.x, install archrefine_bridge-1.1.0.zip, and click "
             "'Start Live Bridge' in View3D > N > ArchRefine."
         )
         return {"content": [{"type": "text", "text": msg}], "isError": True}
@@ -830,8 +860,9 @@ def handle_request(req: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                     "version": SERVER_VERSION,
                 },
                 "instructions": (
-                    "ArchRefine Blender MCP v1.2.0 connects to Blender 4.2+/5.x via a GPL-3.0 "
-                    "localhost TCP bridge (127.0.0.1:9876), adds safe checkpoint/rollback snapshots, "
+                    "ArchRefine Blender MCP v1.3.0 connects to Blender 4.2+/5.x via a token-secured "
+                    "GPL-3.0 localhost TCP bridge v1.1.0 (configurable port, default 127.0.0.1:9876, "
+                    "auto token ~/.archrefine/bridge_token), adds safe checkpoint/rollback snapshots, "
                     "and provides an interactive 3D GLB Viewer & Cycles-to-WebGL PBR Health Auditor "
                     "MCP App (open_3d_studio, blender_glb_audit)."
                 ),
