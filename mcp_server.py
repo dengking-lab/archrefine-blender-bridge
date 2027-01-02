@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""ArchRefine Blender MCP Server v1.3.0 (Open-Source Community Edition).
+"""ArchRefine Blender MCP Server v1.4.0 (Open-Source Community Edition — Official Blender Lab MCP Co-Pilot Sidecar).
 
 Zero-dependency Python Model Context Protocol (MCP) stdio server with an
 Antigravity-native MCP App interactive 3D GLB Viewer & PBR Health Auditor UI
-(`ui://archrefine/studio.html`), safe Blender checkpoint/rollback snapshots,
-and a token-authenticated GPL-3.0 localhost TCP bridge add-on (v1.1.0,
-configurable port, default 127.0.0.1:9876).
+(`ui://archrefine/studio.html`), lightweight main-thread viewport preview
+(`blender_viewport_preview`), Blender 5.3 Vulkan/DLSS/3DGS telemetry,
+KHR_materials_dispersion & Post-AI 3D mesh auditing, safe checkpoint/rollback
+snapshots, and a token-authenticated GPL-3.0 localhost TCP bridge add-on
+(v1.2.0, configurable port, default 127.0.0.1:9876).
 
 Environment variables:
   BLENDER_BRIDGE_HOST        Localhost bridge host (default: 127.0.0.1)
@@ -32,7 +34,7 @@ import uuid
 from typing import Any, Dict, List, Optional
 
 SERVER_NAME = "archrefine-blender-mcp"
-SERVER_VERSION = "1.3.0"
+SERVER_VERSION = "1.4.0"
 PROTOCOL_VERSION = "2024-11-05"
 APP_URI = "ui://archrefine/studio.html"
 APP_MIME = "text/html;profile=mcp-app"
@@ -140,8 +142,13 @@ def audit_glb_file(filepath: str) -> Dict[str, Any]:
     textures = gltf.get("textures") or []
     images = gltf.get("images") or []
     accessors = gltf.get("accessors") or []
+    animations = gltf.get("animations") or []
     extensions_used = gltf.get("extensionsUsed") or []
     has_draco = "KHR_draco_mesh_compression" in extensions_used
+    has_dispersion = "KHR_materials_dispersion" in extensions_used
+    has_transmission = "KHR_materials_transmission" in extensions_used
+    has_ior = "KHR_materials_ior" in extensions_used
+    has_volume = "KHR_materials_volume" in extensions_used
 
     primitives = 0
     triangles = 0
@@ -164,10 +171,20 @@ def audit_glb_file(filepath: str) -> Dict[str, Any]:
                     triangles += int(accessors[pos].get("count", 0)) // 3
 
     white_fallback_mats: List[str] = []
+    dispersion_mats: List[str] = []
+    transmission_mats: List[str] = []
     untextured_mats = 0
+    mat_signatures: Dict[str, List[str]] = {}
     for idx, mat in enumerate(materials):
         mname = mat.get("name") or f"Material_{idx}"
         pbr = mat.get("pbrMetallicRoughness") or {}
+        m_exts = mat.get("extensions") or {}
+        if "KHR_materials_dispersion" in m_exts:
+            has_dispersion = True
+            dispersion_mats.append(mname)
+        if "KHR_materials_transmission" in m_exts:
+            has_transmission = True
+            transmission_mats.append(mname)
         has_tex = any(
             [
                 "baseColorTexture" in pbr,
@@ -182,9 +199,20 @@ def audit_glb_file(filepath: str) -> Dict[str, Any]:
             bc = pbr.get("baseColorFactor", [1.0, 1.0, 1.0, 1.0])
             if len(bc) >= 3 and bc[0] > 0.85 and bc[1] > 0.85 and bc[2] > 0.85:
                 white_fallback_mats.append(mname)
+            sig = json.dumps({
+                "bc": [round(float(x), 3) for x in bc[:4]],
+                "m": round(float(pbr.get("metallicFactor", 1.0)), 3),
+                "r": round(float(pbr.get("roughnessFactor", 1.0)), 3),
+                "exts": sorted(m_exts.keys()),
+            }, sort_keys=True)
+            mat_signatures.setdefault(sig, []).append(mname)
+
+    duplicate_mat_groups = [names for names in mat_signatures.values() if len(names) > 1]
+    duplicate_mat_count = sum(len(g) - 1 for g in duplicate_mat_groups)
 
     score = 100
     findings: List[Dict[str, str]] = []
+    post_ai_warnings: List[str] = []
     if file_size > 2 * 1024 * 1024:
         score -= 15
         findings.append({
@@ -213,6 +241,34 @@ def audit_glb_file(filepath: str) -> Dict[str, Any]:
             "detail": "Enable export_draco_mesh_compression_enable=True to shrink geometry 60-85%.",
         })
 
+    if has_dispersion:
+        score -= 5
+        mat_list = ", ".join(dispersion_mats[:4]) if dispersion_mats else "extension declared"
+        findings.append({
+            "severity": "warn",
+            "title": f"Blender 5.3 KHR_materials_dispersion detected ({len(dispersion_mats) or 1} material(s))",
+            "detail": (
+                f"Chromatic glass/gemstone dispersion ({mat_list}) requires Three.js r164+ / <model-viewer> 4.x "
+                "WebGL2 transmission pass; older WebGL viewers silently ignore dispersion."
+            ),
+        })
+
+    if has_transmission:
+        mat_list = ", ".join(transmission_mats[:4]) if transmission_mats else "extension declared"
+        if not has_ior and not has_volume:
+            score -= 6
+            findings.append({
+                "severity": "warn",
+                "title": f"KHR_materials_transmission without IOR/Volume ({len(transmission_mats) or 1} material(s))",
+                "detail": f"Transmissive material(s) ({mat_list}) lack KHR_materials_ior or KHR_materials_volume; refraction may look flat or milky in WebGL.",
+            })
+        else:
+            findings.append({
+                "severity": "ok",
+                "title": f"KHR_materials_transmission active ({len(transmission_mats) or 1} material(s))",
+                "detail": f"Physical glass refraction enabled ({mat_list}); verify mobile GPU frame budget with multi-pass transmission.",
+            })
+
     if len(images) == 0 and len(materials) > 0:
         score -= 25
         findings.append({
@@ -236,8 +292,19 @@ def audit_glb_file(filepath: str) -> Dict[str, Any]:
             "detail": f"Likely Cycles procedural fallback in WebGL: {sample_names}",
         })
 
+    if duplicate_mat_count > 0:
+        score -= min(10, 3 * duplicate_mat_count)
+        msg = f"{duplicate_mat_count} duplicate untextured material slot(s) across {len(duplicate_mat_groups)} identical signature(s)"
+        post_ai_warnings.append(msg)
+        findings.append({
+            "severity": "warn",
+            "title": f"Post-AI 3D: {duplicate_mat_count} duplicate material slot(s)",
+            "detail": "Consolidate redundant materials and apply calibrated packed PBR shaders before publishing.",
+        })
+
     if missing_uv_prims > 0:
         score -= 10
+        post_ai_warnings.append(f"{missing_uv_prims} primitive(s) missing TEXCOORD_0 UVs")
         findings.append({
             "severity": "warn",
             "title": f"{missing_uv_prims} primitive(s) missing UV0 (TEXCOORD_0)",
@@ -246,19 +313,42 @@ def audit_glb_file(filepath: str) -> Dict[str, Any]:
 
     if missing_normal_prims > 0:
         score -= 10
+        post_ai_warnings.append(f"{missing_normal_prims} primitive(s) missing explicit normals")
         findings.append({
             "severity": "warn",
             "title": f"{missing_normal_prims} primitive(s) missing explicit normals",
             "detail": "Add WeightedNormal + sharp crease splits before export to prevent pillow shading.",
         })
 
+    is_triangle_soup = triangles > 80000
     if triangles > 250000:
-        score -= 10
+        score -= 15
+        msg = f"Severe Post-AI 3D triangle soup ({triangles:,} tris > 250,000)"
+        post_ai_warnings.append(msg)
         findings.append({
             "severity": "warn",
-            "title": f"High triangle budget ({triangles:,} tris)",
-            "detail": "Consider decimation or baked normal maps for 60 fps mobile WebGL.",
+            "title": f"Severe triangle budget ({triangles:,} tris)",
+            "detail": "Typical of unoptimized Tripo/Meshy/Hunyuan3D/Rodin exports. Decimate + bake normal maps for 60 fps mobile WebGL.",
         })
+    elif triangles > 80000:
+        score -= 8
+        msg = f"Post-AI 3D triangle soup warning ({triangles:,} tris > 80,000)"
+        post_ai_warnings.append(msg)
+        findings.append({
+            "severity": "warn",
+            "title": f"Post-AI 3D triangle-soup warning ({triangles:,} tris > 80k)",
+            "detail": "High polygon density (>80k tris) degrades mobile WebGL & AR loading. Run ArchRefine refine_surfaces / decimation.",
+        })
+
+    if animations:
+        anim_names = [a.get("name") or f"Clip_{i}" for i, a in enumerate(animations)]
+        findings.append({
+            "severity": "ok",
+            "title": f"{len(animations)} animation clip(s) embedded",
+            "detail": f"Interactive playback/exploded scrubbing supported ({', '.join(anim_names[:4])}).",
+        })
+    else:
+        anim_names = []
 
     score = max(0, min(100, score))
     return {
@@ -274,8 +364,25 @@ def audit_glb_file(filepath: str) -> Dict[str, Any]:
         "materials": len(materials),
         "textures": len(textures),
         "embeddedImages": len(images),
+        "animationsCount": len(animations),
+        "animationNames": anim_names,
         "hasDraco": has_draco,
         "extensionsUsed": extensions_used,
+        "blender53Extensions": {
+            "hasDispersion": has_dispersion,
+            "hasTransmission": has_transmission,
+            "hasIor": has_ior,
+            "hasVolume": has_volume,
+            "dispersionMaterials": dispersion_mats[:12],
+            "transmissionMaterials": transmission_mats[:12],
+        },
+        "postAi3dHealth": {
+            "isTriangleSoup": is_triangle_soup,
+            "triangleThreshold": 80000,
+            "duplicateMaterialSlots": duplicate_mat_count,
+            "missingUvPrimitives": missing_uv_prims,
+            "warnings": post_ai_warnings,
+        },
         "whiteFallbackMaterials": white_fallback_mats[:12],
         "missingUvPrimitives": missing_uv_prims,
         "missingNormalPrimitives": missing_normal_prims,
@@ -322,12 +429,12 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "blender_glb_audit",
-        "title": "GLB PBR Health Auditor & 3D Preview",
+        "title": "GLB PBR, Blender 5.3 Dispersion & Post-AI 3D Health Auditor",
         "description": (
-            "Audit a binary glTF 2.0 (.glb) file for Cycles-to-WebGL PBR parity in <5ms "
-            "(file weight, Draco compression, triangle budget, embedded PBR textures, "
-            "white-fallback materials, missing UV0/normals) and render an interactive "
-            "360-degree WebGL preview card inline."
+            "Read-only local binary glTF 2.0 (.glb) auditor (<5ms, zero network): checks WebGL payload weight, "
+            "Draco compression, Blender 5.3 KHR_materials_dispersion & KHR_materials_transmission compatibility, "
+            "Post-AI 3D mesh health (>80k triangle soup, duplicate material slots, missing UV0/normals), "
+            "embedded PBR textures, animation clips, and renders an inline 360-degree WebGL preview card."
         ),
         "inputSchema": {
             "type": "object",
@@ -410,9 +517,9 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "blender_ping",
         "description": (
-            "Ping the live Blender 4.2+/5.x bridge (127.0.0.1:9876) and return "
-            "bridge version, Blender version, active .blend filepath, and object, "
-            "material, and packed-texture counts."
+            "Read-only ping to the local Blender 4.2+/5.3+ bridge (127.0.0.1:<port>, 0600 local token auth). "
+            "Returns bridge version, Blender version, active GPU/Vulkan backend, Cycles denoiser/DLSS support, "
+            "Point Cloud / 3DGS Splat point budget, active .blend filepath, and scene asset counts."
         ),
         "inputSchema": {
             "type": "object",
@@ -420,7 +527,7 @@ TOOLS: List[Dict[str, Any]] = [
             "additionalProperties": False,
         },
         "annotations": {
-            "title": "Ping Live Blender Bridge",
+            "title": "Ping Live Blender Bridge & 5.3 Telemetry",
             "readOnlyHint": True,
             "destructiveHint": False,
             "idempotentHint": True,
@@ -430,9 +537,9 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "blender_scene_summary",
         "description": (
-            "Inspect the active Blender scene: returns active filepath, render engine "
-            "(CYCLES/BLENDER_EEVEE_NEXT), collection hierarchy with object counts, "
-            "all camera names, and the active scene camera."
+            "Read-only inspection of the active Blender scene over localhost bridge: returns active filepath, "
+            "render engine, collection hierarchy with object counts, camera list, active camera, "
+            "GPU/Vulkan backend, Cycles denoiser/DLSS capabilities, and 3DGS/PointCloud point budget."
         ),
         "inputSchema": {
             "type": "object",
@@ -440,7 +547,58 @@ TOOLS: List[Dict[str, Any]] = [
             "additionalProperties": False,
         },
         "annotations": {
-            "title": "Summarize Active Blender Scene",
+            "title": "Summarize Active Blender Scene & 5.3 Capabilities",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "blender_viewport_preview",
+        "description": (
+            "Capture a lightweight main-thread OpenGL/Workbench PNG snapshot (default 512x512) from the live "
+            "Blender 3D Viewport via bpy.app.timers so multimodal AI agents can visually verify scene edits "
+            "without mutating scene geometry. Saves locally under ~/.archrefine/previews/ (or optional filepath). "
+            "For deterministic 2x2 Quad-View contact sheets and Auto-GPU Cycles renders, use ArchRefine Studio Pro."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "width": {
+                    "type": "integer",
+                    "minimum": 128,
+                    "maximum": 1920,
+                    "default": 512,
+                    "description": "Output preview width in pixels (128-1920, default 512).",
+                },
+                "height": {
+                    "type": "integer",
+                    "minimum": 128,
+                    "maximum": 1920,
+                    "default": 512,
+                    "description": "Output preview height in pixels (128-1920, default 512).",
+                },
+                "shading": {
+                    "type": "string",
+                    "enum": ["WIREFRAME", "SOLID", "MATERIAL", "RENDERED"],
+                    "description": "Optional temporary viewport shading mode before capturing.",
+                },
+                "filepath": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Optional absolute local PNG output path (defaults to ~/.archrefine/previews/).",
+                },
+                "return_base64": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Return inline PNG image content block for multimodal visual inspection (default true).",
+                },
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {
+            "title": "Capture Lightweight 3D Viewport Preview PNG",
             "readOnlyHint": True,
             "destructiveHint": False,
             "idempotentHint": True,
@@ -554,24 +712,42 @@ TOOLS: List[Dict[str, Any]] = [
     # App-only tools (hidden from model, callable exclusively by ui://archrefine/studio.html)
     {
         "name": "app_load_glb",
-        "description": "App-only: stream a local .glb file as base64 to the interactive 3D viewer UI.",
+        "description": "App-only read-only helper: stream a local .glb file (<=15 MiB) as base64 to the interactive 3D viewer UI.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "filepath": {"type": "string", "minLength": 1},
+                "filepath": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Absolute local path to a .glb file (<=15 MiB).",
+                },
             },
             "required": ["filepath"],
             "additionalProperties": False,
+        },
+        "annotations": {
+            "title": "Stream Local GLB to 3D Studio UI",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
         "_meta": {"ui": {"visibility": ["app"]}},
     },
     {
         "name": "app_studio_state",
-        "description": "App-only: refresh live Blender bridge ping and checkpoint list for the 3D Studio UI.",
+        "description": "App-only read-only helper: refresh live localhost Blender bridge ping and saved checkpoint list for the 3D Studio UI.",
         "inputSchema": {
             "type": "object",
             "properties": {},
             "additionalProperties": False,
+        },
+        "annotations": {
+            "title": "Refresh 3D Studio Bridge & Checkpoint State",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
         "_meta": {"ui": {"visibility": ["app"]}},
     },
@@ -792,11 +968,24 @@ def execute_tool(name: str, arguments: Optional[Dict[str, Any]]) -> Dict[str, An
             return _json_result(res, is_err=True)
         return _json_result({"ok": True, "restored": target})
 
-    # Core 6 direct Blender bridge commands
+    # Core direct Blender bridge commands
     if name == "blender_ping":
         bridge_payload: Dict[str, Any] = {"action": "ping"}
     elif name == "blender_scene_summary":
         bridge_payload = {"action": "scene_summary"}
+    elif name == "blender_viewport_preview":
+        w = max(128, min(1920, int(args.get("width", 512))))
+        h = max(128, min(1920, int(args.get("height", 512))))
+        bridge_payload = {
+            "action": "viewport_preview",
+            "width": w,
+            "height": h,
+            "return_base64": bool(args.get("return_base64", True)),
+        }
+        if args.get("shading"):
+            bridge_payload["shading"] = str(args["shading"]).upper()
+        if args.get("filepath"):
+            bridge_payload["filepath"] = str(args["filepath"]).strip()
     elif name == "blender_set_shading":
         shading = str(args.get("shading", "MATERIAL")).upper()
         if shading not in ("WIREFRAME", "SOLID", "MATERIAL", "RENDERED"):
@@ -825,7 +1014,7 @@ def execute_tool(name: str, arguments: Optional[Dict[str, Any]]) -> Dict[str, An
     except OSError as exc:
         msg = (
             f"Could not connect to Blender Bridge at {DEFAULT_HOST}:{DEFAULT_PORT} ({exc}). "
-            "Open Blender 4.2+/5.x, install archrefine_bridge-1.1.0.zip, and click "
+            "Open Blender 4.2+/5.3+, install archrefine_bridge-1.2.0.zip, and click "
             "'Start Live Bridge' in View3D > N > ArchRefine."
         )
         return {"content": [{"type": "text", "text": msg}], "isError": True}
@@ -833,6 +1022,18 @@ def execute_tool(name: str, arguments: Optional[Dict[str, Any]]) -> Dict[str, An
         return {"content": [{"type": "text", "text": f"Bridge error: {exc}"}], "isError": True}
 
     is_err = not bool(res.get("ok", False))
+    if name == "blender_viewport_preview" and not is_err:
+        b64_img = res.pop("base64", None)
+        content_blocks: List[Dict[str, Any]] = [
+            {"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)}
+        ]
+        if b64_img:
+            content_blocks.append({"type": "image", "data": b64_img, "mimeType": "image/png"})
+        return {
+            "content": content_blocks,
+            "structuredContent": res,
+            "isError": False,
+        }
     return _json_result(res, is_err=is_err)
 
 
@@ -860,11 +1061,12 @@ def handle_request(req: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                     "version": SERVER_VERSION,
                 },
                 "instructions": (
-                    "ArchRefine Blender MCP v1.3.0 connects to Blender 4.2+/5.x via a token-secured "
-                    "GPL-3.0 localhost TCP bridge v1.1.0 (configurable port, default 127.0.0.1:9876, "
-                    "auto token ~/.archrefine/bridge_token), adds safe checkpoint/rollback snapshots, "
-                    "and provides an interactive 3D GLB Viewer & Cycles-to-WebGL PBR Health Auditor "
-                    "MCP App (open_3d_studio, blender_glb_audit)."
+                    "ArchRefine Blender MCP v1.4.0 is the Official Blender Lab MCP Co-Pilot Sidecar: "
+                    "connects to Blender 4.2+/5.3+ via a 0600-token-secured GPL-3.0 localhost TCP bridge v1.2.0 "
+                    "(configurable port, default 127.0.0.1:9876), adds safe checkpoint/rollback snapshots, "
+                    "lightweight main-thread viewport previews (blender_viewport_preview), Blender 5.3 "
+                    "Vulkan/DLSS/3DGS telemetry, and an interactive 3D GLB Viewer & Blender 5.3 Dispersion / "
+                    "Post-AI 3D PBR Health Auditor MCP App (open_3d_studio, blender_glb_audit)."
                 ),
             },
         }

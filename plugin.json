@@ -1,7 +1,7 @@
 {
   "name": "archrefine-blender",
-  "version": "1.3.0",
-  "description": "ArchRefine Blender MCP v1.3.0: Interactive 3D GLB Viewer & Cycles-to-WebGL PBR Health Auditor MCP App (inline + side pane), safe Blender checkpoint/rollback snapshots, and token-secured GPL-3.0 live Blender 4.2+/5.x viewport bridge v1.1.0.",
+  "version": "1.4.0",
+  "description": "ArchRefine Blender MCP v1.4.0 (Official Blender Lab MCP Co-Pilot Sidecar): 0600 local token-secured GPL-3.0 bridge v1.2.0, lightweight viewport preview (blender_viewport_preview), Blender 5.3 Vulkan/DLSS/3DGS telemetry, KHR_materials_dispersion & Post-AI 3D GLB Auditor MCP App, and safe checkpoint/rollback snapshots.",
   "author": {
     "name": "ArchRefine Studio",
     "url": "https://archrefine.com"

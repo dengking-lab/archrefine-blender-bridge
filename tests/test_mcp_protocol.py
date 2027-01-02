@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end MCP stdio JSON-RPC 2.0 + MCP App (ui://) + Bridge v1.1 Token Auth + Checkpoint/Rollback + GLB Audit test suite."""
+"""End-to-end MCP stdio JSON-RPC 2.0 + MCP App (ui://) + Bridge v1.2 Token Auth + Viewport Preview + Blender 5.3 Telemetry + GLB Dispersion/Post-AI Audit + TDQS Annotations test suite."""
 
 import base64
 import hmac
@@ -37,12 +37,42 @@ def make_minimal_glb(path: str) -> None:
         f.write(raw_json)
 
 
+def make_dispersion_ai_soup_glb(path: str) -> None:
+    """Create a synthetic GLB testing Blender 5.3 KHR_materials_dispersion/transmission + >80k Post-AI triangle soup + duplicate mats."""
+    gltf = {
+        "asset": {"version": "2.0", "generator": "Blender 5.3.1"},
+        "extensionsUsed": ["KHR_materials_dispersion", "KHR_materials_transmission"],
+        "meshes": [{"name": "AISoupMesh", "primitives": [{"attributes": {"POSITION": 0}}]}],
+        "accessors": [{"componentType": 5126, "count": 270000, "type": "VEC3"}],  # 90,000 triangles (>80k threshold)
+        "materials": [
+            {
+                "name": "GemDispersionGlass",
+                "pbrMetallicRoughness": {"baseColorFactor": [0.95, 0.98, 1.0, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.05},
+                "extensions": {
+                    "KHR_materials_dispersion": {"dispersion": 0.12},
+                    "KHR_materials_transmission": {"transmissionFactor": 0.95},
+                },
+            },
+            {"name": "PlasticA", "pbrMetallicRoughness": {"baseColorFactor": [0.5, 0.5, 0.5, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.5}},
+            {"name": "PlasticB_Dup", "pbrMetallicRoughness": {"baseColorFactor": [0.5, 0.5, 0.5, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.5}},
+        ],
+    }
+    raw_json = json.dumps(gltf).encode("utf-8")
+    pad = (4 - (len(raw_json) % 4)) % 4
+    raw_json += b" " * pad
+    total_len = 12 + 8 + len(raw_json)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<4sII", b"glTF", 2, total_len))
+        f.write(struct.pack("<II", len(raw_json), 0x4E4F534A))
+        f.write(raw_json)
+
+
 def test_bridge_addon_auth_helpers() -> None:
-    """Verify Bridge v1.1.0 local 0600 token generation and constant-time payload verification."""
+    """Verify Bridge v1.2.0 local 0600 token generation and constant-time payload verification."""
     spec = importlib.util.spec_from_file_location("archrefine_bridge_mod", BRIDGE_PY)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    assert mod.BRIDGE_VERSION == "1.1.0"
+    assert mod.BRIDGE_VERSION == "1.2.0"
     with tempfile.TemporaryDirectory() as td:
         tok_path = os.path.join(td, "bridge_token")
         t1 = mod.ensure_auth_token(tok_path)
@@ -86,9 +116,45 @@ def start_mock_bridge(expected_token: str):
                 continue
             action = cmd.get("action")
             if action == "ping":
-                res = {"ok": True, "bridge_version": "1.1.0", "auth_enabled": True, "blender_version": "5.3.1", "objects": 12}
+                res = {
+                    "ok": True,
+                    "bridge_version": "1.2.0",
+                    "auth_enabled": True,
+                    "blender_version": "5.3.1",
+                    "gpu_backend": "VULKAN",
+                    "vulkan_active": True,
+                    "capabilities_53": {
+                        "is_blender_5_3_plus": True,
+                        "gpu_backend": "VULKAN",
+                        "vulkan_active": True,
+                        "cycles_denoising": {"enabled": True, "active_denoiser": "OPENIMAGEDENOISE", "dlss_available": False},
+                        "pointcloud_3dgs": {"pointcloud_objects": 1, "gaussian_splat_objects": 1, "total_points": 42000, "budget_status": "ok"},
+                    },
+                    "objects": 12,
+                }
             elif action == "scene_summary":
-                res = {"ok": True, "render_engine": "CYCLES", "cameras": ["Camera"], "active_camera": "Camera"}
+                res = {
+                    "ok": True,
+                    "render_engine": "CYCLES",
+                    "cameras": ["Camera"],
+                    "active_camera": "Camera",
+                    "gpu_backend": "VULKAN",
+                    "vulkan_active": True,
+                    "pointcloud_3dgs": {"pointcloud_objects": 1, "gaussian_splat_objects": 1, "total_points": 42000, "budget_status": "ok"},
+                }
+            elif action == "viewport_preview":
+                # Minimal 1x1 PNG bytes for mock preview verification
+                tiny_png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+                res = {
+                    "ok": True,
+                    "filepath": "/tmp/mock_viewport_preview.png",
+                    "width": cmd.get("width", 512),
+                    "height": cmd.get("height", 512),
+                    "size_bytes": 68,
+                    "method": "opengl_viewport",
+                    "base64": tiny_png_b64,
+                    "note": "Lightweight OpenGL/Workbench viewport preview. For 2x2 Quad-View & Auto-GPU Cycles, see ArchRefine Studio Pro.",
+                }
             elif action == "set_shading":
                 res = {"ok": True, "shading": cmd["shading"], "viewports_updated": 1}
             elif action == "save_copy":
@@ -126,6 +192,8 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         glb_path = os.path.join(tmp, "sample.glb")
         make_minimal_glb(glb_path)
+        disp_glb_path = os.path.join(tmp, "dispersion_soup.glb")
+        make_dispersion_ai_soup_glb(disp_glb_path)
         tok_file = os.path.join(tmp, "bridge_token")
         with open(tok_file, "w", encoding="utf-8") as f:
             f.write(expected_token + "\n")
@@ -153,7 +221,7 @@ def main():
                 "method": "initialize",
                 "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "test", "version": "1.0"}},
             })
-            assert r1["result"]["serverInfo"]["version"] == "1.3.0"
+            assert r1["result"]["serverInfo"]["version"] == "1.4.0"
             assert "resources" in r1["result"]["capabilities"]
             rpc(proc, {"jsonrpc": "2.0", "method": "notifications/initialized"})
 
@@ -166,24 +234,49 @@ def main():
             html = r_read["result"]["contents"][0]["text"]
             assert "ArchRefine 3D Studio" in html and "v1.3.0" in html and len(html) > 50000
 
-            # 3. tools/list (verify MCP App _meta + Antigravity entrypoints + app-only visibility)
+            # 3. tools/list (verify MCP App _meta + Antigravity entrypoints + app-only visibility + full Glama TDQS annotations)
             r_tools = rpc(proc, {"jsonrpc": "2.0", "id": 4, "method": "tools/list"})
-            tmap = {t["name"]: t for t in r_tools["result"]["tools"]}
+            tools_list = r_tools["result"]["tools"]
+            tmap = {t["name"]: t for t in tools_list}
+            assert len(tools_list) == 13, f"Expected 13 tools (11 model + 2 app), got {len(tools_list)}"
+            assert "blender_viewport_preview" in tmap
+            for t in tools_list:
+                ann = t.get("annotations") or {}
+                for k in ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"):
+                    assert k in ann, f"Tool {t['name']} missing TDQS annotation '{k}'"
             assert tmap["open_3d_studio"]["_meta"]["ui"]["resourceUri"] == "ui://archrefine/studio.html"
             assert len(tmap["open_3d_studio"]["_meta"]["com.google.antigravity/ui"]["entrypoints"]) == 2
             assert tmap["blender_glb_audit"]["_meta"]["ui"]["resourceUri"] == "ui://archrefine/studio.html"
             assert tmap["app_load_glb"]["_meta"]["ui"]["visibility"] == ["app"]
 
-            # 4. open_3d_studio with empty {} — verifies token-authenticated ping!
+            # 4. open_3d_studio with empty {} — verifies token-authenticated ping + Blender 5.3 telemetry!
             r_open = rpc(proc, {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "open_3d_studio", "arguments": {}}})
             assert r_open["result"]["isError"] is False
             assert r_open["result"]["structuredContent"]["bridge"]["ok"] is True
-            assert r_open["result"]["structuredContent"]["bridge"]["bridge_version"] == "1.1.0"
+            assert r_open["result"]["structuredContent"]["bridge"]["bridge_version"] == "1.2.0"
+            assert r_open["result"]["structuredContent"]["bridge"]["vulkan_active"] is True
 
             # 5. blender_glb_audit (flags white fallback + 0 textures)
             r_aud = rpc(proc, {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "blender_glb_audit", "arguments": {"filepath": glb_path}}})
             sc = r_aud["result"]["structuredContent"]["audit"]
             assert sc["ok"] is True and "WhiteFallbackMat" in sc["whiteFallbackMaterials"] and sc["score"] < 80
+
+            # 5b. blender_glb_audit on Blender 5.3 Dispersion + Post-AI 3D >80k triangle soup GLB
+            r_disp = rpc(proc, {"jsonrpc": "2.0", "id": 61, "method": "tools/call", "params": {"name": "blender_glb_audit", "arguments": {"filepath": disp_glb_path}}})
+            dsc = r_disp["result"]["structuredContent"]["audit"]
+            assert dsc["ok"] is True
+            assert dsc["blender53Extensions"]["hasDispersion"] is True
+            assert dsc["blender53Extensions"]["hasTransmission"] is True
+            assert "GemDispersionGlass" in dsc["blender53Extensions"]["dispersionMaterials"]
+            assert dsc["postAi3dHealth"]["isTriangleSoup"] is True
+            assert dsc["postAi3dHealth"]["duplicateMaterialSlots"] == 1
+
+            # 5c. blender_viewport_preview (inline PNG image content block + Studio Pro note)
+            r_vp = rpc(proc, {"jsonrpc": "2.0", "id": 62, "method": "tools/call", "params": {"name": "blender_viewport_preview", "arguments": {"width": 512, "height": 512}}})
+            assert r_vp["result"]["isError"] is False
+            img_blocks = [b for b in r_vp["result"]["content"] if b.get("type") == "image"]
+            assert len(img_blocks) == 1 and img_blocks[0]["mimeType"] == "image/png"
+            assert "ArchRefine Studio Pro" in r_vp["result"]["structuredContent"]["note"]
 
             # 6. app_load_glb base64 streaming
             r_b64 = rpc(proc, {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "app_load_glb", "arguments": {"filepath": glb_path}}})
@@ -204,7 +297,7 @@ def main():
             r_off = rpc(proc, {"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "blender_scene_summary", "arguments": {}}})
             assert r_off["result"]["isError"] is True
 
-            print(f"ALL v1.3.0 MCP APP + BRIDGE v1.1 TOKEN AUTH + AUDIT + CHECKPOINT TESTS PASSED (UI={len(html)//1024} KB, 12 tools verified)!")
+            print(f"ALL v1.4.0 MCP APP + BRIDGE v1.2 TOKEN AUTH + VIEWPORT PREVIEW + BLENDER 5.3 TELEMETRY + DISPERSION/POST-AI AUDIT + TDQS TESTS PASSED (UI={len(html)//1024} KB, {len(tools_list)} tools verified)!")
         finally:
             stop_flag.set()
             proc.terminate()

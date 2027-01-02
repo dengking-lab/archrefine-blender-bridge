@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""ArchRefine Studio v1.1.0 — Hardened Thin GPL Localhost Bridge Add-on for Blender 4.2+ / 5.x.
+"""ArchRefine Studio v1.2.0 — Hardened Thin GPL Localhost Bridge Add-on for Blender 4.2+ / 5.3+.
 
-Architecture Note (GPL Process Isolation):
+Architecture Note (GPL Process Isolation & Official Blender Lab MCP Co-Pilot):
 This add-on stays intentionally thin, transparent, and 100% open-source GPL-3.0-or-later.
 It exposes a localhost-only JSON-RPC socket (127.0.0.1, configurable port, default 9876)
 secured with a local per-user authentication token (~/.archrefine/bridge_token, chmod 0600)
-so ArchRefine Studio MCP can inspect active scene metadata, switch viewport shading & cameras,
-save/rollback safe checkpoints, and hot-reload refined .blends safely on Blender's UI thread.
+so ArchRefine Bridge MCP (and Official Blender Lab MCP workflows) can inspect Blender 5.3
+GPU/Vulkan/3DGS capabilities, capture lightweight OpenGL/Workbench viewport previews, switch
+viewport shading & cameras, save/rollback safe checkpoints, and hot-reload refined .blends
+safely on Blender's main UI thread.
 """
 
+import base64
 import datetime
 import hmac
 import json
@@ -26,18 +29,19 @@ except ImportError:  # Allows standalone unit testing of auth/token helpers outs
 bl_info = {
     "name": "ArchRefine Studio — Local Bridge",
     "author": "ArchRefine Studio",
-    "version": (1, 1, 0),
+    "version": (1, 2, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar > ArchRefine",
-    "description": "Open-source GPL localhost bridge with token auth, custom port & checkpoints for Blender 4.2+/5.x",
+    "description": "Open-source GPL Co-Pilot localhost bridge with 0600 token auth, viewport preview, Blender 5.3 telemetry & checkpoints",
     "category": "3D View",
 }
 
-BRIDGE_VERSION = "1.1.0"
+BRIDGE_VERSION = "1.2.0"
 DEFAULT_PORT = int(os.environ.get("ARCHREFINE_BRIDGE_PORT") or os.environ.get("BLENDER_BRIDGE_PORT") or 9876)
 CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".archrefine")
 TOKEN_FILE = os.path.join(CONFIG_DIR, "bridge_token")
 CHECKPOINT_DIR = os.path.join(CONFIG_DIR, "checkpoints")
+PREVIEW_DIR = os.path.join(CONFIG_DIR, "previews")
 
 _server_socket = None
 _server_thread = None
@@ -119,6 +123,210 @@ def _set_viewport_shading(mode):
     return changed
 
 
+def _detect_blender_53_capabilities():
+    """Inspect Blender 5.3+ runtime telemetry: GPU/Vulkan backend, Cycles denoising/DLSS, and 3DGS/PointCloud budget."""
+    ver_tuple = tuple(getattr(bpy.app, "version", (0, 0, 0)))
+    is_53_plus = ver_tuple[:2] >= (5, 3)
+
+    # 1. Active GPU viewport backend (VULKAN / OPENGL / METAL)
+    gpu_backend = "UNKNOWN"
+    try:
+        sys_prefs = bpy.context.preferences.system
+        gpu_backend = str(getattr(sys_prefs, "gpu_backend", "UNKNOWN") or "UNKNOWN").upper()
+    except Exception:
+        pass
+    if gpu_backend == "UNKNOWN":
+        try:
+            import gpu
+            gpu_backend = str(gpu.platform.backend_type_get() or "UNKNOWN").upper()
+        except Exception:
+            pass
+
+    # 2. Cycles compute backend + active GPUs + denoiser / DLSS support
+    cycles_backend = "CPU"
+    active_gpus = []
+    try:
+        addon = bpy.context.preferences.addons.get("cycles")
+        cprefs = addon.preferences if addon else None
+        if cprefs is not None:
+            cycles_backend = str(getattr(cprefs, "compute_device_type", "NONE") or "NONE")
+            active_gpus = [d.name for d in getattr(cprefs, "devices", []) if getattr(d, "use", False) and d.type != 'CPU']
+    except Exception:
+        pass
+
+    scene = bpy.context.scene
+    denoising_enabled = False
+    active_denoiser = None
+    available_denoisers = []
+    dlss_available = False
+    try:
+        cyc = getattr(scene, "cycles", None)
+        if cyc is not None:
+            denoising_enabled = bool(getattr(cyc, "use_denoising", False))
+            active_denoiser = str(getattr(cyc, "denoiser", "") or "")
+            prop = cyc.bl_rna.properties.get("denoiser")
+            if prop:
+                available_denoisers = [e.identifier for e in prop.enum_items]
+            dlss_available = any("DLSS" in d.upper() for d in available_denoisers) or hasattr(cyc, "use_dlss")
+    except Exception:
+        pass
+
+    # 3. Point Cloud / 3D Gaussian Splatting (3DGS) object & point-budget inspection
+    pc_objects = 0
+    splat_objects = 0
+    total_points = 0
+    splat_names = []
+    for o in bpy.data.objects:
+        otype = getattr(o, "type", "")
+        nl = o.name.lower()
+        is_pc = otype == 'POINTCLOUD'
+        has_splat_attr = False
+        pts = 0
+        if is_pc and o.data is not None:
+            pc_objects += 1
+            pts = len(getattr(o.data, "points", []))
+            attrs = getattr(o.data, "attributes", None)
+            if attrs and any(k in attrs for k in ("f_dc_0", "opacity", "scale_0", "rot_0")):
+                has_splat_attr = True
+        elif otype == 'MESH' and o.data is not None:
+            attrs = getattr(o.data, "attributes", None)
+            if attrs and any(k in attrs for k in ("f_dc_0", "opacity", "scale_0")):
+                has_splat_attr = True
+                pts = len(o.data.vertices)
+        if has_splat_attr or (is_pc and any(k in nl for k in ("splat", "3dgs", "gaussian"))):
+            splat_objects += 1
+            splat_names.append(o.name)
+        total_points += pts
+
+    if total_points > 1_000_000:
+        pc_budget = "heavy"
+    elif total_points > 250_000:
+        pc_budget = "high"
+    else:
+        pc_budget = "ok"
+
+    return {
+        "blender_version": bpy.app.version_string,
+        "blender_version_tuple": list(ver_tuple),
+        "is_blender_5_3_plus": is_53_plus,
+        "gpu_backend": gpu_backend,
+        "vulkan_active": "VULKAN" in gpu_backend,
+        "cycles_backend": cycles_backend,
+        "active_gpus": active_gpus,
+        "cycles_denoising": {
+            "enabled": denoising_enabled,
+            "active_denoiser": active_denoiser,
+            "available_denoisers": available_denoisers,
+            "dlss_available": dlss_available,
+        },
+        "pointcloud_3dgs": {
+            "pointcloud_objects": pc_objects,
+            "gaussian_splat_objects": splat_objects,
+            "total_points": total_points,
+            "budget_status": pc_budget,
+            "splat_object_names": splat_names[:10],
+        },
+    }
+
+
+def _capture_viewport_preview(payload):
+    """Capture a lightweight OpenGL/Workbench viewport preview PNG on Blender's main UI thread."""
+    scene = bpy.context.scene
+    width = max(128, min(1920, int(payload.get("width", 512))))
+    height = max(128, min(1920, int(payload.get("height", 512))))
+    return_b64 = bool(payload.get("return_base64", True))
+    shading = payload.get("shading")
+
+    dst = payload.get("filepath")
+    if not dst:
+        os.makedirs(PREVIEW_DIR, exist_ok=True)
+        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:18]
+        dst = os.path.join(PREVIEW_DIR, f"viewport_preview_{ts}.png")
+    else:
+        dst = os.path.abspath(os.path.expanduser(str(dst)))
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+
+    if shading:
+        sm = str(shading).upper()
+        if sm in ("WIREFRAME", "SOLID", "MATERIAL", "RENDERED"):
+            _set_viewport_shading(sm)
+
+    # Save current render settings
+    r = scene.render
+    orig_engine = r.engine
+    orig_x = r.resolution_x
+    orig_y = r.resolution_y
+    orig_pct = r.resolution_percentage
+    orig_fp = r.filepath
+    orig_fmt = r.image_settings.file_format
+    orig_cm = r.image_settings.color_mode
+
+    method = "opengl_viewport"
+    try:
+        r.resolution_x = width
+        r.resolution_y = height
+        r.resolution_percentage = 100
+        r.filepath = dst
+        r.image_settings.file_format = 'PNG'
+        r.image_settings.color_mode = 'RGBA'
+
+        # Try lightweight OpenGL viewport capture inside active VIEW_3D area first
+        captured = False
+        try:
+            for window in bpy.context.window_manager.windows:
+                for area in window.screen.areas:
+                    if area.type == 'VIEW_3D':
+                        region = next((reg for reg in area.regions if reg.type == 'WINDOW'), None)
+                        if region is not None:
+                            with bpy.context.temp_override(window=window, area=area, region=region):
+                                bpy.ops.render.opengl(write_still=True)
+                            captured = os.path.isfile(dst)
+                            break
+                if captured:
+                    break
+        except Exception:
+            captured = False
+
+        # Fallback: fast BLENDER_WORKBENCH render (works headless or when no VIEW_3D is open!)
+        if not captured:
+            method = "workbench_fallback"
+            r.engine = 'BLENDER_WORKBENCH'
+            if scene.camera is None:
+                cams = [o for o in bpy.data.objects if o.type == 'CAMERA']
+                if cams:
+                    scene.camera = cams[0]
+            bpy.ops.render.render(write_still=True)
+    finally:
+        r.engine = orig_engine
+        r.resolution_x = orig_x
+        r.resolution_y = orig_y
+        r.resolution_percentage = orig_pct
+        r.filepath = orig_fp
+        r.image_settings.file_format = orig_fmt
+        r.image_settings.color_mode = orig_cm
+
+    if not os.path.isfile(dst):
+        return {"ok": False, "error": f"Viewport preview render did not write output file: {dst}"}
+
+    size_bytes = os.path.getsize(dst)
+    out = {
+        "ok": True,
+        "filepath": dst,
+        "width": width,
+        "height": height,
+        "size_bytes": size_bytes,
+        "method": method,
+        "note": (
+            "Lightweight OpenGL/Workbench viewport preview captured for rapid multimodal feedback. "
+            "For deterministic 2x2 Quad-View diagnostic sheets and Auto-GPU Cycles renders, see ArchRefine Studio Pro (https://archrefine.com)."
+        ),
+    }
+    if return_b64 and size_bytes <= 4 * 1024 * 1024:
+        with open(dst, "rb") as f:
+            out["base64"] = base64.b64encode(f.read()).decode("ascii")
+    return out
+
+
 def _handle_command(payload):
     global _last_action
     if not verify_payload_auth(payload, _active_token, _require_auth):
@@ -135,18 +343,23 @@ def _handle_command(payload):
     _last_action = str(action or "unknown")
 
     if action == "ping":
+        caps = _detect_blender_53_capabilities()
         return {
             "ok": True,
             "bridge_version": BRIDGE_VERSION,
             "port": _active_port,
             "auth_enabled": _require_auth,
             "blender_version": bpy.app.version_string,
+            "gpu_backend": caps["gpu_backend"],
+            "vulkan_active": caps["vulkan_active"],
+            "capabilities_53": caps,
             "filepath": bpy.data.filepath,
             "objects": len(bpy.data.objects),
             "materials": len(bpy.data.materials),
             "packed_images": sum(1 for img in bpy.data.images if img.packed_file),
         }
     elif action == "scene_summary":
+        caps = _detect_blender_53_capabilities()
         return {
             "ok": True,
             "filepath": bpy.data.filepath,
@@ -154,7 +367,13 @@ def _handle_command(payload):
             "collections": [{"name": c.name, "objects": len(c.objects)} for c in bpy.data.collections],
             "cameras": [o.name for o in bpy.data.objects if o.type == 'CAMERA'],
             "active_camera": bpy.context.scene.camera.name if bpy.context.scene.camera else None,
+            "gpu_backend": caps["gpu_backend"],
+            "vulkan_active": caps["vulkan_active"],
+            "pointcloud_3dgs": caps["pointcloud_3dgs"],
+            "capabilities_53": caps,
         }
+    elif action == "viewport_preview":
+        return _capture_viewport_preview(payload)
     elif action == "save_copy":
         dst = payload.get("filepath")
         if not dst:

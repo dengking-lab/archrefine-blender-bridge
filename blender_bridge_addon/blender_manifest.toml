@@ -1,9 +1,9 @@
 schema_version = "1.0.0"
 
 id = "archrefine_bridge"
-version = "1.1.0"
+version = "1.2.0"
 name = "ArchRefine Studio — Local Bridge"
-tagline = "Open-source GPL localhost bridge with token auth, custom port & checkpoints for Blender 4.2+/5.x"
+tagline = "Open-source GPL Co-Pilot bridge: 0600 token auth, viewport preview, Blender 5.3 Vulkan/3DGS telemetry & checkpoints"
 maintainer = "ArchRefine Studio <https://archrefine.com>"
 type = "add-on"
 website = "https://archrefine.com"
